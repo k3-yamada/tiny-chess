@@ -38,6 +38,20 @@ NODES_PER_SECOND = 8000  # measured on this VM under the Lichess bridge (~7,700 
 
 START = (E.I, 0j, 24, 3, 3, 0, 0)
 
+# --- Opening book (candidate addition) -----------------------------------
+# book.json maps a space-joined UCI move sequence from the start position
+# ("" for the initial position) to the book move in UCI. Built offline by
+# build_book.py from the Lichess masters explorer. A hit is played
+# instantly, before any search; the move is always re-checked against the
+# engine's own legal-move list, and any miss or mismatch falls through to
+# the normal search.
+_BOOK_PATH = os.path.join(_HERE, "book.json")
+try:
+    with open(_BOOK_PATH) as _f:
+        BOOK = {str(k): str(v) for k, v in __import__("json").load(_f).items()}
+except Exception:
+    BOOK = {}
+
 
 def sq_name(idx):
     """Internal mailbox index (absolute orientation) -> 'e4'."""
@@ -103,12 +117,18 @@ class Position:
 
     def set_startpos(self, moves):
         self.state, self.flipped = START, False
+        self.from_startpos = True
+        self.history = []
         E.RP.clear()
         for uci in moves:
             self.apply(uci)
 
     def set_fen(self, fen, moves):
         self.state, self.flipped = state_from_fen(fen)
+        # Book keys are rooted at the standard start position; a bare FEN
+        # never matches them, so book lookup is disabled for FEN starts.
+        self.from_startpos = False
+        self.history = []
         E.RP.clear()
         for uci in moves:
             self.apply(uci)
@@ -123,8 +143,23 @@ class Position:
                 E.RP[self.state[0]] = E.RP.get(self.state[0], 0) + 1
                 self.state = E.mv(self.state, m)
                 self.flipped = not self.flipped
+                self.history.append(uci)
                 return
         raise ValueError(f"illegal move {uci}")
+
+    def book_move(self):
+        """Book move for the current position, or None.
+
+        Only for games rooted at the standard start position. The stored
+        move is validated against the engine's own legal moves, so a bad
+        book entry can never produce an illegal move.
+        """
+        if not self.from_startpos or not BOOK:
+            return None
+        mv = BOOK.get(" ".join(self.history))
+        if mv and mv in self.legal_moves_uci():
+            return mv
+        return None
 
     def legal_moves_uci(self):
         return [move_to_uci(m, self.flipped) for m in E.leg_m(self.state, 0)]
@@ -162,7 +197,7 @@ def main():
             continue
         cmd, rest = tokens[0], tokens[1:]
         if cmd == "uci":
-            out.write("id name StepA-4K (UCI)\n")
+            out.write("id name StepA-4K+Book (UCI candidate)\n")
             out.write("id author Keizo Yamada\n")
             out.write("uciok\n")
         elif cmd == "isready":
@@ -179,6 +214,12 @@ def main():
                 moves = rest[end + 1:] if "moves" in rest else []
                 pos.set_fen(" ".join(rest[1:end]), moves)
         elif cmd == "go":
+            bm_book = pos.book_move()
+            if bm_book:
+                out.write(f"info string book depth {len(pos.history)}\n")
+                out.write(f"bestmove {bm_book}\n")
+                out.flush()
+                continue
             nodes = parse_go(rest, pos.flipped)
             t0 = time.time()
             bm, used = pos.bestmove(nodes)
