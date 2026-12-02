@@ -104,9 +104,9 @@ def ab(o,a,b,d,y,nl=1):
   elif m==ks[1]:pr=39e4
   else:pr=H.get((bd[m[0]],m[1]),0)+(P[bd[m[0]]][m[1]]-P[bd[m[0]]][m[0]]).real
   raw.append((pr,m))
- raw.sort(key=lambda x:x[0],reverse=1)
+ raw.sort(reverse=1)
  oa,best,bm,lg=a,-99999,0,0;RP[bd]=RP.get(bd,0)+1
- for x,(_,m)in enumerate(sorted(raw,reverse=1)):
+ for x,(_,m)in enumerate(raw):
   np=mv(o,m)
   if np[1].real<-15e3:best=30000-y;break
   cp=bd[m[1]]>'`'or m[2]
